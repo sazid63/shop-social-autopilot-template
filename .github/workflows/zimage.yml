@@ -1,0 +1,125 @@
+name: zimage
+# Loop a pictures without the laptop (30 Nov 2026):
+#   1. `fill-slots kaggle` researches loop a's idea per shop and leaves a pack in B2
+#      (packs/<id>/concept.json + pending.json with the picture prompts).
+#   2. `kaggle-jobs` collects the picture prompts of every waiting pack; this job puts them
+#      into the Kaggle notebook (kaggle/) and pushes it (secret KAGGLE_API_TOKEN, Kaggle CLI 2.x),
+#      then STOPS (no waiting: GitHub minutes are limited on a private repo).
+#      The notebook draws the Z-Image pictures on a free T4 GPU and saves them as its output.
+#   3. autopilot's 14:20 / 15:20 UTC make runs download the finished pictures ("Collect Kaggle
+#      pictures": `kaggle-store` puts them in storage, plan.json last) and `fill-slots github`
+#      makes the 16:00 UTC video; if Kaggle was late it uses stock clips for the same idea.
+#   If the laptop already made loop a , there is nothing to plan and this stops.
+# Started by the Cloudflare cron worker (cloud/cron-worker) at 12:20 UTC; the GitHub
+# schedule below is only a backup (GitHub schedules can be late).
+permissions:
+  contents: read
+on:
+  workflow_dispatch:
+    inputs:
+      push_kaggle:
+        description: "Start the Kaggle notebook even if no new pack was made (1 = yes)"
+        default: "0"
+
+concurrency:
+  group: zimage
+  cancel-in-progress: false
+
+env:
+  SMA_PROJECT_ROOT: ${{ github.workspace }}
+  SHOP_BEAUTY_WEBSITE: ${{ vars.SHOP_BEAUTY_WEBSITE }}
+  SHOP_PARENT_WEBSITE: ${{ vars.SHOP_PARENT_WEBSITE }}
+  B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
+  B2_APPLICATION_KEY: ${{ secrets.B2_APPLICATION_KEY }}
+  B2_BUCKET_NAME: ${{ secrets.B2_BUCKET_NAME }}
+  B2_BUCKET_ID: ${{ secrets.B2_BUCKET_ID }}
+  # Hugging Face dataset store (replaces B2 when set)
+  HF_STORE_REPO: ${{ secrets.HF_STORE_REPO }}
+  HF_STORE_TOKEN: ${{ secrets.HF_STORE_TOKEN }}
+  PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+  GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+  GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+  OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+  CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+
+jobs:
+  pack:
+    if: github.event.repository.private == true && vars.SMA_ENABLE_AUTOMATION == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Reuse the app built for this code
+        id: bin
+        uses: actions/cache@v4
+        with:
+          path: bin/sma
+          key: sma-cli-${{ hashFiles('src/**', 'Cargo.toml', 'Cargo.lock', 'build.rs') }}
+
+      - name: Build (only when the code changed)
+        if: steps.bin.outputs.cache-hit != 'true'
+        run: |
+          cargo build --release --no-default-features
+          mkdir -p bin && cp target/release/social-media-automation bin/sma
+
+      - name: Plan loop a packs (research + picture prompts)
+        id: plan
+        env:
+          PUSH_KAGGLE: ${{ inputs.push_kaggle }}
+        run: |
+          set -o pipefail
+          ./bin/sma --cli fill-slots kaggle | tee plan.txt || echo "::warning::fill-slots kaggle reported a problem"
+          n="$(./bin/sma --cli kaggle-jobs jobs.json)"
+          echo "picture jobs: $n"
+          if [ "$n" -gt 0 ] 2>/dev/null || [ "$PUSH_KAGGLE" = "1" ]; then
+            echo "draw=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "draw=0" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Start the Kaggle GPU notebook
+        if: steps.plan.outputs.draw == '1'
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          if [ -z "$KAGGLE_API_TOKEN" ]; then
+            echo "::error::KAGGLE_API_TOKEN secret missing - pictures will not be drawn (15:20 make run falls back to stock clips)"
+            exit 1
+          fi
+          pip install --quiet "kaggle>=2.2" six
+          # The 12:45 GitHub backup must not restart a notebook the 12:20 worker run started.
+          id="$(python -c "import json;print(json.load(open('kaggle/kernel-metadata.json'))['id'])")"
+          s="$(kaggle kernels status "$id" 2>&1 | tail -1)"; echo "Kaggle now: $s"
+          case "$s" in *QUEUED*|*queued*|*RUNNING*|*running*) echo "Kaggle is already drawing - not pushing again"; exit 0 ;; esac
+          # Put the prompts (no keys) into a copy of the notebook, then push it.
+          rm -rf kpush && cp -r kaggle kpush
+          python - <<'PY'
+          # Edit the notebook as JSON (a plain text replace misses the escaped quotes).
+          import base64, json
+          nb_path = "kpush/" + json.load(open("kpush/kernel-metadata.json"))["code_file"]
+          jobs = base64.b64encode(open("jobs.json", "rb").read()).decode()
+          nb = json.load(open(nb_path, encoding="utf-8"))
+          want = 'SMA_JOBS_B64 = "__SMA_JOBS_B64__"'
+          hits = 0
+          for cell in nb["cells"]:
+              src = cell["source"] if isinstance(cell["source"], list) else [cell["source"]]
+              for i, line in enumerate(src):
+                  if want in line:
+                      src[i] = line.replace(want, f'SMA_JOBS_B64 = "{jobs}"')
+                      hits += 1
+              cell["source"] = src
+          assert hits == 1, f"jobs placeholder found {hits} times, expected 1"
+          json.dump(nb, open(nb_path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+          print(f"put {len(jobs)} base64 chars of jobs into {nb_path}")
+          PY
+          kaggle kernels push -p kpush
+
+      - name: Show pack state
+        if: always()
+        run: |
+          ./bin/sma --cli slots || true
+          tail -n 60 data/logs/app.log 2>/dev/null || true

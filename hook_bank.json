@@ -1,0 +1,29 @@
+{
+  "beauty": [
+    {
+      "hook": "Compare two textures before choosing",
+      "pattern": "verdict",
+      "platform": "instagram"
+    },
+    {
+      "hook": "One detail to check before buying",
+      "pattern": "pov",
+      "platform": "tiktok"
+    }
+  ],
+  "parent": [],
+  "beauty_instagram": [
+    {
+      "hook": "Compare these two finishes",
+      "pattern": "verdict",
+      "platform": "instagram"
+    }
+  ],
+  "beauty_tiktok": [
+    {
+      "hook": "Look at the texture up close",
+      "pattern": "pov",
+      "platform": "tiktok"
+    }
+  ]
+}

@@ -1,0 +1,256 @@
+name: autopilot
+# Two posting loops a day, fixed UTC, timed for US viewers (see src/slots.rs, 3 Dec 2026):
+#   loop a = 16:00 UTC (11 AM US Eastern; parent 16:30): laptop or Kaggle pictures,
+#            else made HERE at 14:20/15:20 with stock clips
+#   loop b = 23:00 UTC (6 PM US Eastern; parent 23:30): laptop, else made HERE at 21:20/22:20
+# Posting runs only around those times; "make" runs only fill slots that are still empty.
+# Kept small for the 2,000 free minutes/month of a private repo.
+permissions:
+  contents: read
+on:
+  # The Cloudflare cron worker (cloud/cron-worker) is the main timer: it starts this
+  # workflow 16 times a day (posts 16:10-19:10 + 23:10-02:10, make 14:20/15:20/21:20/22:20).
+  # GitHub's own schedule below is only a thin backup (GitHub timers can be late or
+  # skipped), kept small because every run costs at least 1 of the 2,000 free minutes.
+  workflow_dispatch:
+    inputs:
+      make:
+        description: "Also make videos now (1 = yes)"
+        default: "0"
+      schedule_now:
+        description: "Test: posts of videos made in this run go out right away (1 = yes)"
+        default: "0"
+
+concurrency:
+  group: autopilot
+  cancel-in-progress: false
+
+env:
+  SMA_PROJECT_ROOT: ${{ github.workspace }}
+  SHOP_BEAUTY_WEBSITE: ${{ vars.SHOP_BEAUTY_WEBSITE }}
+  SHOP_PARENT_WEBSITE: ${{ vars.SHOP_PARENT_WEBSITE }}
+  PUBLISH_MODE: ${{ vars.SMA_ENABLE_LIVE_POSTING == 'true' && 'live' || 'dry' }}
+  # Facebook posts by the API as a Reel for both shops (30 Nov 2026; old plain page videos
+  DISABLED_PLATFORMS: ${{ vars.DISABLED_PLATFORMS }}
+  B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
+  B2_APPLICATION_KEY: ${{ secrets.B2_APPLICATION_KEY }}
+  B2_BUCKET_NAME: ${{ secrets.B2_BUCKET_NAME }}
+  B2_BUCKET_ID: ${{ secrets.B2_BUCKET_ID }}
+  # Hugging Face dataset store (replaces B2 when set)
+  HF_STORE_REPO: ${{ secrets.HF_STORE_REPO }}
+  HF_STORE_TOKEN: ${{ secrets.HF_STORE_TOKEN }}
+  PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+  GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+  GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+  OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+  CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+  TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+  TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+  # Laptop platforms GitHub posts too (3 Dec 2026), so they no longer need the laptop on.
+  # Same job ids as the laptop's post-extras: whichever runs first posts, the other skips.
+  # A platform whose keys are not in GitHub secrets is left to the laptop automatically.
+  # Tumblr and Dailymotion are optional local-runner integrations.
+  CLOUD_EXTRAS: ${{ vars.CLOUD_EXTRAS }}
+  TELEGRAM_POSTER_BOT_TOKEN: ${{ secrets.TELEGRAM_POSTER_BOT_TOKEN }}
+  TELEGRAM_CHANNEL_BEAUTY: ${{ secrets.TELEGRAM_CHANNEL_BEAUTY }}
+  TELEGRAM_CHANNEL_PARENT: ${{ secrets.TELEGRAM_CHANNEL_PARENT }}
+  MASTODON_INSTANCE_BEAUTY: ${{ secrets.MASTODON_INSTANCE_BEAUTY }}
+  MASTODON_TOKEN_BEAUTY: ${{ secrets.MASTODON_TOKEN_BEAUTY }}
+  MASTODON_INSTANCE_PARENT: ${{ secrets.MASTODON_INSTANCE_PARENT }}
+  MASTODON_TOKEN_PARENT: ${{ secrets.MASTODON_TOKEN_PARENT }}
+  CRON_SECRET: ${{ secrets.CRON_SECRET }}
+  FB_PAGE_ID_BEAUTY: ${{ secrets.FB_PAGE_ID_BEAUTY }}
+  FB_PAGE_TOKEN_BEAUTY: ${{ secrets.FB_PAGE_TOKEN_BEAUTY }}
+  IG_USER_ID_BEAUTY: ${{ secrets.IG_USER_ID_BEAUTY }}
+  IG_TRIAL_REELS: "beauty"
+  FB_PAGE_ID_PARENT: ${{ secrets.FB_PAGE_ID_PARENT }}
+  FB_PAGE_TOKEN_PARENT: ${{ secrets.FB_PAGE_TOKEN_PARENT }}
+  IG_USER_ID_PARENT: ${{ secrets.IG_USER_ID_PARENT }}
+  THREADS_USER_ID_PARENT: ${{ secrets.THREADS_USER_ID_PARENT }}
+  THREADS_TOKEN_PARENT: ${{ secrets.THREADS_TOKEN_PARENT }}
+  YOUTUBE_REFRESH_TOKEN_BEAUTY: ${{ secrets.YOUTUBE_REFRESH_TOKEN_BEAUTY }}
+  YOUTUBE_OAUTH_CLIENT_ID_BEAUTY: ${{ secrets.YOUTUBE_OAUTH_CLIENT_ID_BEAUTY }}
+  YOUTUBE_OAUTH_CLIENT_SECRET_BEAUTY: ${{ secrets.YOUTUBE_OAUTH_CLIENT_SECRET_BEAUTY }}
+  YOUTUBE_REFRESH_TOKEN_PARENT: ${{ secrets.YOUTUBE_REFRESH_TOKEN_PARENT }}
+  YOUTUBE_OAUTH_CLIENT_ID_PARENT: ${{ secrets.YOUTUBE_OAUTH_CLIENT_ID_PARENT }}
+  YOUTUBE_OAUTH_CLIENT_SECRET_PARENT: ${{ secrets.YOUTUBE_OAUTH_CLIENT_SECRET_PARENT }}
+  YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+  BING_WEBMASTER_API_KEY: ${{ secrets.BING_WEBMASTER_API_KEY }}
+  YOUTUBE_CHANNEL_ID_BEAUTY: ${{ secrets.YOUTUBE_CHANNEL_ID_BEAUTY }}
+  YOUTUBE_CHANNEL_ID_PARENT: ${{ secrets.YOUTUBE_CHANNEL_ID_PARENT }}
+  GSC_OAUTH_CLIENT_ID: ${{ secrets.GSC_OAUTH_CLIENT_ID }}
+  GSC_OAUTH_CLIENT_SECRET: ${{ secrets.GSC_OAUTH_CLIENT_SECRET }}
+  GSC_REFRESH_TOKEN_ALL: ${{ secrets.GSC_REFRESH_TOKEN_ALL }}
+  BLUESKY_HANDLE_BEAUTY: ${{ secrets.BLUESKY_HANDLE_BEAUTY }}
+  BLUESKY_APP_PASSWORD_BEAUTY: ${{ secrets.BLUESKY_APP_PASSWORD_BEAUTY }}
+  BLUESKY_HANDLE_PARENT: ${{ secrets.BLUESKY_HANDLE_PARENT }}
+  BLUESKY_APP_PASSWORD_PARENT: ${{ secrets.BLUESKY_APP_PASSWORD_PARENT }}
+  VOICEOVER: ${{ vars.VOICEOVER || '0' }}
+  VIDEO_AI_IMAGES: "0"       # no GPU here: stock clips + branded cards
+  SCHEDULE_NOW: ${{ inputs.schedule_now || '0' }}
+
+jobs:
+  run:
+    if: github.event.repository.private == true && vars.SMA_ENABLE_AUTOMATION == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Reuse the app built for this code
+        id: bin
+        uses: actions/cache@v4
+        with:
+          path: bin/sma
+          key: sma-cli-${{ hashFiles('src/**', 'Cargo.toml', 'Cargo.lock', 'build.rs') }}
+
+      - name: Build (only when the code changed)
+        if: steps.bin.outputs.cache-hit != 'true'
+        run: |
+          cargo build --release --no-default-features
+          mkdir -p bin && cp target/release/social-media-automation bin/sma
+
+      # Small saved files (posted records, search phrases, competitor hooks) carried from run
+      # to run, so each run does not download or look them up again. Same folder list as digest.yml.
+      - name: Saved data from earlier runs
+        uses: actions/cache@v4
+        with:
+          path: |
+            data/posted-cache
+            data/keywords
+            data/hooks
+          key: sma-data-autopilot-${{ github.run_id }}
+          restore-keys: |
+            sma-data-
+
+      - name: Post what is due
+        run: ./bin/sma --cli post-due
+
+      # Weekly jobs: once per ISO week, on the first run from Monday 08:00 UTC on (catches up
+      # later in the week if Monday's runs were missed). A cache entry per week marks it done.
+      - name: Weekly jobs due?
+        id: weekly
+        run: |
+          echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+          if [ "$(date -u +%u%H)" \< "108" ]; then echo "due=no" >> "$GITHUB_OUTPUT"; else echo "due=yes" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Weekly marker
+        id: weekly_done
+        if: steps.weekly.outputs.due == 'yes'
+        uses: actions/cache/restore@v4
+        with:
+          path: .weekly-done
+          key: weekly-jobs-${{ steps.weekly.outputs.week }}
+
+      - name: Weekly post stats to Telegram + send site pages to Bing + Google
+        if: steps.weekly.outputs.due == 'yes' && steps.weekly_done.outputs.cache-hit != 'true'
+        continue-on-error: true
+        run: |
+          if ./bin/sma --cli performance 7 --telegram; then echo done > .weekly-done; fi
+          ./bin/sma --cli search-submit all || true
+
+      # Saved right away (not at job end), so a later failing step cannot make the weekly jobs repeat.
+      - name: Remember weekly jobs are done
+        if: always() && steps.weekly.outputs.due == 'yes' && steps.weekly_done.outputs.cache-hit != 'true' && hashFiles('.weekly-done') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .weekly-done
+          key: weekly-jobs-${{ steps.weekly.outputs.week }}
+
+      - name: Make videos now?
+        id: want
+        env:
+          MAKE_VIDEOS: ${{ inputs.make }}
+        run: |
+          if [ "$MAKE_VIDEOS" = "1" ]; then
+            # Skip all video tools when every loop is already made (backup runs).
+            todo="$(./bin/sma --cli slots-todo github 2>/dev/null | tail -1)"
+            echo "loop videos to make: ${todo:-?}"
+            if [ "$todo" = "0" ]; then echo "make=0" >> "$GITHUB_OUTPUT"; else echo "make=1" >> "$GITHUB_OUTPUT"; fi
+          else
+            echo "make=0" >> "$GITHUB_OUTPUT"
+          fi
+          echo "packs=$(./bin/sma --cli packs-pending || echo 0)" >> "$GITHUB_OUTPUT"
+
+      # Marketing before making: refresh what our own posts taught us (once a day, ~1 min),
+      # so the new video ideas lean on the hooks and formats that got views.
+      - name: Learn from our own post results
+        if: steps.want.outputs.make == '1'
+        continue-on-error: true
+        run: ./bin/sma --cli learn || true
+
+      - name: Collect Kaggle pictures (loop a)
+        # zimage (12:20 UTC) only STARTS the Kaggle notebook and stops, so GitHub
+        # minutes are not spent waiting. The make run picks up the finished pictures
+        # here; if Kaggle is not done yet, fill-slots uses stock clips for the same idea.
+        if: steps.want.outputs.make == '1'
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          n="$(./bin/sma --cli kaggle-jobs jobs.json || echo 0)"
+          if [ -z "$KAGGLE_API_TOKEN" ] || [ "$n" = "0" ]; then echo "no Kaggle packs waiting ($n)"; exit 0; fi
+          pip install --quiet "kaggle>=2.2" six
+          id="$(python -c "import json;print(json.load(open('kaggle/kernel-metadata.json'))['id'])")"
+          s="$(kaggle kernels status "$id" 2>&1 | tail -1)"; echo "Kaggle: $s"
+          case "$s" in *COMPLETE*|*complete*) ;; *) echo "::warning::Kaggle not finished ($s) - stock clips will be used"; exit 0 ;; esac
+          mkdir -p kout
+          kaggle kernels output "$id" -p kout --file-pattern '.*\.(png|log)$' >/dev/null || true
+          grep -ho 'SMA_PACKS_RESULT[^"\]*' kout/*.log 2>/dev/null | tail -1 || true
+          ./bin/sma --cli kaggle-store kout/out || echo "::warning::some Kaggle pictures missing - stock clips fill the gap"
+
+      - name: Tools (current ffmpeg build, fonts)
+        if: steps.want.outputs.make == '1' || steps.want.outputs.packs != '0'
+        run: |
+          sudo apt-get install -y -qq fonts-dejavu-core
+          curl -fsSL https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz | tar -xJ -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/ffmpeg-master-latest-linux64-gpl/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/setup-python@v5
+        if: steps.want.outputs.make == '1' || steps.want.outputs.packs != '0'
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: .github/kokoro-requirements.txt
+
+      - name: Kokoro model files (cached)
+        if: steps.want.outputs.make == '1' || steps.want.outputs.packs != '0'
+        id: kokoro-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            tools/kokoro/kokoro-v1.0.onnx
+            tools/kokoro/voices-v1.0.bin
+          key: kokoro-model-v1.0
+
+      - name: Download Kokoro model
+        if: (steps.want.outputs.make == '1' || steps.want.outputs.packs != '0') && steps.kokoro-cache.outputs.cache-hit != 'true'
+        run: |
+          base=https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0
+          curl -fsSL -o tools/kokoro/kokoro-v1.0.onnx $base/kokoro-v1.0.onnx
+          curl -fsSL -o tools/kokoro/voices-v1.0.bin $base/voices-v1.0.bin
+
+      - name: Voice + music
+        if: steps.want.outputs.make == '1' || steps.want.outputs.packs != '0'
+        run: |
+          python -m venv tools/kokoro/.venv
+          tools/kokoro/.venv/bin/pip install -q -r .github/kokoro-requirements.txt
+          ./bin/sma --cli make-music
+
+      - name: Make loop videos (loop b, backup for loop a)
+        if: steps.want.outputs.make == '1'
+        run: ./bin/sma --cli fill-slots github
+
+      - name: Render old-style packs (if any are left)
+        if: steps.want.outputs.packs != '0'
+        run: ./bin/sma --cli render-packs 4
+
+      - name: Post anything that just became due
+        if: steps.want.outputs.make == '1' && inputs.schedule_now == '1'
+        run: ./bin/sma --cli post-due
+
+      - name: Log
+        if: always()
+        run: tail -n 80 data/logs/app.log 2>/dev/null || true

@@ -1,0 +1,66 @@
+name: reviewed-youtube
+permissions:
+  contents: read
+on:
+  workflow_dispatch:
+    inputs:
+      campaign_id:
+        type: string
+        description: "Optional reviewed campaign folder ID (reviewed-yt-v2-...)"
+        required: false
+
+concurrency:
+  group: reviewed-youtube-publisher
+  cancel-in-progress: false
+
+jobs:
+  youtube:
+    # Leave the existing Windows scheduler as the only uploader by default.
+    # Enable this ONLY after deliberately stopping the Windows YouTube owner.
+    if: github.event.repository.private == true && vars.SMA_ENABLE_AUTOMATION == 'true' && vars.SMA_ENABLE_LIVE_POSTING == 'true' && vars.REVIEWED_YT_OWNER == 'github' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      SMA_PROJECT_ROOT: ${{ github.workspace }}
+      SHOP_BEAUTY_WEBSITE: ${{ vars.SHOP_BEAUTY_WEBSITE }}
+      SHOP_PARENT_WEBSITE: ${{ vars.SHOP_PARENT_WEBSITE }}
+      REVIEWED_YT_OWNER: github
+      PUBLISH_MODE: ${{ vars.SMA_ENABLE_LIVE_POSTING == 'true' && 'live' || 'dry' }}
+      B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
+      B2_APPLICATION_KEY: ${{ secrets.B2_APPLICATION_KEY }}
+      B2_BUCKET_NAME: ${{ secrets.B2_BUCKET_NAME }}
+      B2_BUCKET_ID: ${{ secrets.B2_BUCKET_ID }}
+      HF_STORE_REPO: ${{ secrets.HF_STORE_REPO }}
+      HF_STORE_TOKEN: ${{ secrets.HF_STORE_TOKEN }}
+      YOUTUBE_REFRESH_TOKEN_BEAUTY: ${{ secrets.YOUTUBE_REFRESH_TOKEN_BEAUTY }}
+      YOUTUBE_OAUTH_CLIENT_ID_BEAUTY: ${{ secrets.YOUTUBE_OAUTH_CLIENT_ID_BEAUTY }}
+      YOUTUBE_OAUTH_CLIENT_SECRET_BEAUTY: ${{ secrets.YOUTUBE_OAUTH_CLIENT_SECRET_BEAUTY }}
+      YOUTUBE_CHANNEL_ID_BEAUTY: ${{ secrets.YOUTUBE_CHANNEL_ID_BEAUTY }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        id: bin
+        with:
+          path: bin/sma
+          key: sma-reviewed-youtube-${{ hashFiles('src/**', 'Cargo.toml', 'Cargo.lock', 'build.rs') }}
+      - name: Build CLI
+        if: steps.bin.outputs.cache-hit != 'true'
+        run: |
+          cargo build --release --locked --no-default-features
+          mkdir -p bin
+          cp target/release/social-media-automation bin/sma
+
+      - name: Validate and queue only the reviewed Skin Care Short
+        if: github.event_name == 'workflow_dispatch' && inputs.campaign_id != ''
+        env:
+          CAMPAIGN_ID: ${{ inputs.campaign_id }}
+        run: |
+          [[ "$CAMPAIGN_ID" =~ ^reviewed-yt-v2-[a-z0-9-]+$ ]] || exit 2
+          command -v ffprobe >/dev/null || { sudo apt-get update && sudo apt-get install -y -qq ffmpeg; }
+          ./bin/sma --cli queue-campaign "campaigns/$CAMPAIGN_ID"
+
+      - name: Publish only due Beauty YouTube Shorts
+        run: ./bin/sma --cli post-beauty-youtube

@@ -1,0 +1,90 @@
+name: digest
+
+# One short Telegram status message every 6 hours (00:00, 06:00, 12:00, 18:00 UTC).
+# Started by the Cloudflare worker (cron "0 */6 * * *"); GitHub's own schedule below is
+# only a backup if the worker could not start it (the run checks it is not a duplicate).
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: digest
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  SMA_PROJECT_ROOT: ${{ github.workspace }}
+  SHOP_BEAUTY_WEBSITE: ${{ vars.SHOP_BEAUTY_WEBSITE }}
+  SHOP_PARENT_WEBSITE: ${{ vars.SHOP_PARENT_WEBSITE }}
+  B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
+  B2_APPLICATION_KEY: ${{ secrets.B2_APPLICATION_KEY }}
+  B2_BUCKET_NAME: ${{ secrets.B2_BUCKET_NAME }}
+  B2_BUCKET_ID: ${{ secrets.B2_BUCKET_ID }}
+  HF_STORE_REPO: ${{ secrets.HF_STORE_REPO }}
+  HF_STORE_TOKEN: ${{ secrets.HF_STORE_TOKEN }}
+  TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+  TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+  CRON_SECRET: ${{ secrets.CRON_SECRET }}
+  GITHUB_TOKEN: ${{ github.token }}
+
+jobs:
+  digest:
+    if: github.event.repository.private == true && vars.SMA_ENABLE_AUTOMATION == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Sent already in this 6-hour slot?
+        id: slot
+        run: echo "slot=$(date -u +%Y%m%d)-$(( 10#$(date -u +%H) / 6 ))" >> "$GITHUB_OUTPUT"
+
+      - name: Slot marker
+        id: done
+        uses: actions/cache/restore@v4
+        with:
+          path: .digest-done
+          key: digest-${{ steps.slot.outputs.slot }}
+
+      - name: Reuse the app built for this code
+        if: steps.done.outputs.cache-hit != 'true'
+        id: bin
+        uses: actions/cache@v4
+        with:
+          path: bin/sma
+          key: sma-cli-${{ hashFiles('src/**', 'Cargo.toml', 'Cargo.lock', 'build.rs') }}
+
+      - name: Build (only when the code changed)
+        if: steps.done.outputs.cache-hit != 'true' && steps.bin.outputs.cache-hit != 'true'
+        run: |
+          cargo build --release --no-default-features
+          mkdir -p bin && cp target/release/social-media-automation bin/sma
+
+      - name: Saved data from earlier runs (posted records)
+        if: steps.done.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            data/posted-cache
+            data/keywords
+            data/hooks
+          key: sma-data-digest-${{ github.run_id }}
+          restore-keys: |
+            sma-data-
+
+      - name: Send the status message
+        if: steps.done.outputs.cache-hit != 'true'
+        run: |
+          ./bin/sma --cli digest 6 --telegram
+          echo sent > .digest-done
+
+      - name: Remember this slot is sent
+        if: always() && steps.done.outputs.cache-hit != 'true' && hashFiles('.digest-done') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .digest-done
+          key: digest-${{ steps.slot.outputs.slot }}

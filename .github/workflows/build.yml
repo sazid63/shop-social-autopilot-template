@@ -1,0 +1,41 @@
+name: build-cli
+# Builds the window-free CLI on Linux and runs the tests.
+# Later jobs (make video, post) reuse the cached binary.
+permissions:
+  contents: read
+on:
+  push:
+    branches: [master]
+    paths: ["src/**", "Cargo.*", "build.rs"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Test Worker route safety
+        run: node --test cloud/tests/workers.test.mjs
+      - name: Test
+        run: cargo test --no-default-features
+      - name: Build
+        run: cargo build --release --no-default-features
+      - name: Save the app for autopilot/zimage (same cache key, so they skip compiling)
+        run: mkdir -p bin && cp target/release/social-media-automation bin/sma
+      - uses: actions/cache/save@v4
+        with:
+          path: bin/sma
+          key: sma-cli-${{ hashFiles('src/**', 'Cargo.toml', 'Cargo.lock', 'build.rs') }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sma-cli-linux
+          path: target/release/social-media-automation
+          retention-days: 7

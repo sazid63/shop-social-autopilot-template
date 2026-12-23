@@ -1,0 +1,13 @@
+# Example Wrangler config. Configure your own Worker and secrets before deploying.
+# Keep these cron expressions in step with worker.js.
+name = "sma-cron"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+[triggers]
+crons = [
+  "20 12,14,15,21,22 * * *",
+  "10,40 0,16,17,23 * * *",
+  "10 1,2,18,19 * * *",
+  "0 */6 * * *",
+]
